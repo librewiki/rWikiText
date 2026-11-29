@@ -28,7 +28,7 @@ Use the default triage labels. See `docs/agents/triage-labels.md` when assigning
 
 ### Domain docs
 
-Use the single-context layout. See `docs/agents/domain.md` before exploring conversion or making domain decisions. For NamuMark syntax, implementation, or verification work, also read `docs/namumark.md`.
+Use the single-context layout. See `docs/agents/domain.md` before exploring conversion, making domain decisions, or adding/updating ADRs. For NamuMark syntax, implementation, or verification work, also read `docs/namumark.md`.
 
 ### README authoring
 
