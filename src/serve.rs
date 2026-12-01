@@ -426,7 +426,7 @@ fn canonical_template_title(name: &str) -> Option<String> {
         return None;
     }
     let result = normalize_page(page);
-    if result.is_empty() || result.ends_with(':') {
+    if result.is_empty() || result.ends_with(':') || result.len() > MAX_TEMPLATE_TITLE_BYTES {
         return None;
     }
     Some(result)
@@ -936,6 +936,32 @@ mod tests {
     }
 
     #[test]
+    fn canonical_template_title_rejects_overlong_titles() {
+        let boundary_ascii = format!("Template:{}", "A".repeat(246));
+        assert_eq!(boundary_ascii.len(), MAX_TEMPLATE_TITLE_BYTES);
+        assert_eq!(
+            canonical_template_title(&boundary_ascii).as_deref(),
+            Some(boundary_ascii.as_str())
+        );
+
+        let overlong_ascii = format!("Template:{}", "A".repeat(247));
+        assert_eq!(overlong_ascii.len(), MAX_TEMPLATE_TITLE_BYTES + 1);
+        assert_eq!(canonical_template_title(&overlong_ascii), None);
+
+        let boundary_multibyte = format!("Template:{}", "안".repeat(82));
+        assert_eq!(boundary_multibyte.len(), MAX_TEMPLATE_TITLE_BYTES);
+        assert!(boundary_multibyte.len() > boundary_multibyte.chars().count());
+        assert_eq!(
+            canonical_template_title(&boundary_multibyte).as_deref(),
+            Some(boundary_multibyte.as_str())
+        );
+
+        let overlong_multibyte = format!("Template:{}A", "안".repeat(82));
+        assert_eq!(overlong_multibyte.len(), MAX_TEMPLATE_TITLE_BYTES + 1);
+        assert_eq!(canonical_template_title(&overlong_multibyte), None);
+    }
+
+    #[test]
     fn template_overlay_prefers_request_entries_over_fallback() {
         let wiki = fixture_wiki();
         let templates = [
@@ -1101,7 +1127,11 @@ mod tests {
 
     #[test]
     fn resolve_titles_are_always_storable() {
-        let corpus = [
+        let boundary_ascii = format!("Template:{}", "A".repeat(246));
+        let boundary_multibyte = format!("Template:{}", "안".repeat(82));
+        let overlong_ascii = format!("Template:{}", "A".repeat(247));
+        let overlong_multibyte = format!("Template:{}A", "안".repeat(82));
+        let corpus: Vec<String> = [
             "",
             " ",
             ":",
@@ -1126,7 +1156,16 @@ mod tests {
             "Main_Page:",
             ":Template:_",
             ":Main_Page#s",
-        ];
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .chain([
+            boundary_ascii,
+            boundary_multibyte,
+            overlong_ascii,
+            overlong_multibyte,
+        ])
+        .collect();
         let body = serde_json::json!({ "names": corpus }).to_string();
         let response = handle_resolve(body.as_bytes());
         assert_eq!(response.status, 200);
@@ -1135,7 +1174,7 @@ mod tests {
         let resolved = json["resolved"].as_array().expect("resolved array");
         assert_eq!(resolved.len(), corpus.len());
         for (index, entry) in resolved.iter().enumerate() {
-            assert_eq!(entry["name"], corpus[index]);
+            assert_eq!(entry["name"].as_str(), Some(corpus[index].as_str()));
             match entry.get("title").and_then(|title| title.as_str()) {
                 Some(title) => {
                     assert!(
@@ -1149,6 +1188,12 @@ mod tests {
                         "trailing colon title {title:?} from {:?}",
                         corpus[index]
                     );
+                    assert!(
+                        title.len() <= MAX_TEMPLATE_TITLE_BYTES,
+                        "resolved title is {} bytes from {:?} (maximum {MAX_TEMPLATE_TITLE_BYTES})",
+                        title.len(),
+                        corpus[index]
+                    );
                 }
                 None => assert!(
                     entry
@@ -1158,6 +1203,14 @@ mod tests {
                     "entry without title or error: {entry}"
                 ),
             }
+        }
+        for index in corpus.len() - 2..corpus.len() {
+            let entry = &resolved[index];
+            assert!(
+                entry["title"].is_null() && entry["error"].is_string(),
+                "overlong name {:?} should be rejected: {entry}",
+                corpus[index]
+            );
         }
     }
 

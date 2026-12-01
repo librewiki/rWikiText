@@ -34,7 +34,7 @@ The normalized page title the converter uses to look up a transcluded template. 
 
 **Browser template**
 
-A template entered in the CLI web preview UI, stored only in the browser's `localStorage`, and sent with individual conversion and preview requests. It overrides a `--wiki-data` template with the same **Canonical template title**. Supplying any browser template activates wiki-data lookups; without `--wiki-data`, the current contract treats page existence as missing.
+A template entered in the CLI web preview UI, stored only in the browser's `localStorage`, and sent with individual conversion and preview requests. It overrides a `--wiki-data` template with the same **Canonical template title**. Supplying any browser template activates wiki-data lookups, so without `--wiki-data` internal `[[...]]` links render as red links; `#ifexist` stays false unless `--wiki-data` supplies `pages` data.
 
 **Conversion loss**
 

@@ -27,6 +27,6 @@ Limits are 128 entries per request, 255 bytes per canonical title, 256 KiB per t
 
 When any wiki data provider is present, an unmatched `{{...}}` renders as a red link instead of being omitted with a `ConversionLoss` diagnostic. This matches existing `--wiki-data` behavior, but it is a deliberate change for requests that supply templates without `--wiki-data`. A request template also changes strict-mode behavior for unmatched transclusions from conversion-loss/HTTP 400 to red-link/HTTP 200.
 
-Supplying request templates also activates wiki-data lookups. Without `--wiki-data`, `WikiData::page_exists` returns unknown (`Ok(None)`), which the current renderer treats as missing: all internal links render red and `#ifexist` is false. Changing that library contract (treating `Ok(None)` as unknown) is follow-up work in #109, not part of this ADR.
+Supplying request templates also activates wiki-data lookups, so without `--wiki-data` internal `[[...]]` links render as red links. `#ifexist` stays false unless `--wiki-data` supplies `pages` data; saving a template alone does not change it. The underlying `WikiData::page_exists` `Ok(None)` semantics remain follow-up work in #109 and are not part of this ADR.
 
 This is interim over the v1 `WikiData::template_text` model. The ADR 0004 / #103 template recovery migration remains future work, and the library crate, C ABI, and stateless server design are unchanged.

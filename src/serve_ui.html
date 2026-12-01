@@ -584,8 +584,9 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
         <p id="template-help" class="template-help">
           Enter a template name and its wikitext body. Templates are stored only in this browser and
           sent with each conversion and preview request. Saving any template activates wiki-data
-          lookups; without <code>--wiki-data</code>, all internal links and <code>#ifexist</code> are
-          treated as missing. A leading <code>:</code> stores a main-namespace key (for example
+          lookups; without <code>--wiki-data</code>, internal <code>[[...]]</code> links render as red
+          links and <code>#ifexist</code> stays false unless <code>--wiki-data</code> supplies page
+          data. A leading <code>:</code> stores a main-namespace key (for example
           <code>:Main_Page</code>).
         </p>
         <label class="field template-field">
@@ -681,6 +682,8 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
       let templatePreviewTitle = null;
       let templateNameTimer = null;
       let templateResolveSeq = 0;
+      let templateResolveFailed = false;
+      let templateSaveResolving = false;
 
       function syncTargetOptions() {
         const source = sourceSelect.value;
@@ -971,20 +974,29 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
           return;
         }
         let totalBytes = 0;
+        let dropped = 0;
         for (const entry of stored.templates) {
           if (!entry || typeof entry.title !== "string" || typeof entry.body !== "string") {
+            dropped += 1;
             continue;
           }
           const title = entry.title;
           const body = entry.body;
           const bodyBytes = utf8Length(body);
-          if (!title || utf8Length(title) > 255 || bodyBytes > MAX_TEMPLATE_BODY_BYTES) {
+          if (
+            !title ||
+            title.endsWith(":") ||
+            utf8Length(title) > 255 ||
+            bodyBytes > MAX_TEMPLATE_BODY_BYTES
+          ) {
+            dropped += 1;
             continue;
           }
           if (templates.size >= MAX_TEMPLATES) {
             break;
           }
           if (totalBytes + bodyBytes > MAX_TEMPLATE_TOTAL_BYTES) {
+            dropped += 1;
             continue;
           }
           totalBytes += bodyBytes;
@@ -993,6 +1005,13 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
             body,
             updated: typeof entry.updated === "number" ? entry.updated : 0
           });
+        }
+        if (dropped > 0) {
+          const noun = dropped === 1 ? "template" : "templates";
+          const verb = dropped === 1 ? "was" : "were";
+          showTemplateStorageWarning(
+            `${dropped} stored ${noun} could not be loaded and ${verb} skipped.`
+          );
         }
       }
 
@@ -1049,10 +1068,16 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
       }
 
       function updateSaveButton() {
+        if (templateSaveResolving) {
+          templateSave.disabled = true;
+          templateSave.textContent = "Resolving...";
+          return;
+        }
         const title = editingTitle || templatePreviewTitle;
         if (!title) {
-          templateSave.textContent = "Save template";
-          templateSave.disabled = true;
+          const canSave = !editingTitle && templateName.value.trim().length > 0;
+          templateSave.disabled = !canSave;
+          templateSave.textContent = templateResolveFailed ? "Retry resolve" : "Save template";
           return;
         }
         templateSave.disabled = false;
@@ -1112,6 +1137,7 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
         const name = templateName.value;
         const seq = ++templateResolveSeq;
         if (!name.trim()) {
+          templateResolveFailed = false;
           setTemplatePreview(null);
           clearTemplateError();
           return;
@@ -1121,12 +1147,14 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
           if (seq !== templateResolveSeq || editingTitle || templateName.value !== name) {
             return;
           }
+          templateResolveFailed = false;
           clearTemplateError();
           setTemplatePreview(title);
         } catch (err) {
           if (seq !== templateResolveSeq || editingTitle || templateName.value !== name) {
             return;
           }
+          templateResolveFailed = true;
           setTemplatePreview(null);
           showTemplateError(`Could not resolve template name: ${err.message}`);
         }
@@ -1139,6 +1167,7 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
         templateBody.value = "";
         templateCancelEdit.hidden = true;
         templateResolveSeq += 1;
+        templateResolveFailed = false;
         clearTemplateError();
         setTemplatePreview(null);
       }
@@ -1186,30 +1215,39 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
         if (!title) {
           const name = templateName.value;
           if (!name.trim()) {
+            templateResolveFailed = false;
             setTemplatePreview(null);
             showTemplateError("Enter a valid template name.");
             return;
           }
           const previousSaveLabel = templateSave.textContent;
-          templateSave.disabled = true;
-          templateSave.textContent = "Resolving...";
+          templateSaveResolving = true;
+          updateSaveButton();
           try {
             title = await resolveTitle(name);
           } catch (err) {
-            setTemplatePreview(null);
+            templateSaveResolving = false;
             if (templateName.value !== name) {
+              templateResolveFailed = false;
+              setTemplatePreview(null);
               refreshNamePreview();
-            } else {
-              showTemplateError(`Could not resolve template name: ${err.message}`);
+              return;
             }
+            templateResolveFailed = true;
+            setTemplatePreview(null);
+            showTemplateError(`Could not resolve template name: ${err.message}`);
+            updateSaveButton();
             return;
           }
+          templateSaveResolving = false;
           if (templateName.value !== name) {
+            templateResolveFailed = false;
             setTemplatePreview(null);
             clearTemplateError();
             refreshNamePreview();
             return;
           }
+          templateResolveFailed = false;
           const confirmedOverwrite = previousSaveLabel === `Overwrite "${title}"`;
           setTemplatePreview(title);
           if (templates.has(title) && !confirmedOverwrite) {
@@ -1374,6 +1412,11 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
 
       templateName.addEventListener("input", () => {
         templateResolveSeq += 1;
+        if (templateResolveFailed) {
+          templateResolveFailed = false;
+          clearTemplateError();
+        }
+        updateSaveButton();
         clearTimeout(templateNameTimer);
         templateNameTimer = setTimeout(refreshNamePreview, 200);
       });
@@ -1416,12 +1459,13 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
         const active = document.activeElement;
+        const inside = templatesDialog.contains(active) && active !== templatesDialog;
         if (event.shiftKey) {
-          if (active === first || !templatesDialog.contains(active)) {
+          if (active === first || !inside) {
             event.preventDefault();
             last.focus();
           }
-        } else if (active === last || !templatesDialog.contains(active)) {
+        } else if (active === last || !inside) {
           event.preventDefault();
           first.focus();
         }
