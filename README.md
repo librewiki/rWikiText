@@ -116,7 +116,9 @@ cargo run --locked -- serve [--port PORT] [--bind ADDR]
 
 웹 페이지 상단에서 원본·대상 마크업과 `Strict` 모드를 선택할 수 있으며 서버 측 변환 시간(`µs`)이 함께 표시된다. 왼쪽 입력란에 원본을 적으면 오른쪽 영역에 변환된 Raw 출력이 바로 나타난다. `Preview` 탭을 열 때만 `/api/preview`로 미리보기 HTML을 지연 로딩해 샌드박스 `<iframe>` 안에 렌더링한다.
 
-툴바의 `Templates` 버튼은 틀 이름과 틀 본문(위키텍스트)을 입력하는 대화 상자를 연다. 저장한 틀은 이 브라우저의 `localStorage`(`rwikitext.templates.v1`)에만 보관되고, 매 변환·미리보기 요청에 함께 전송된다. 이름을 입력하면 `/api/templates/resolve`가 정규화한 정식 제목을 보여 주며, 같은 정식 제목의 `--wiki-data` 틀보다 요청에 담긴 틀이 우선한다. 페이지 존재 여부와 파일 정보는 계속 `--wiki-data`에서만 조회한다. 한 번에 128개, 틀 본문당 256 KiB, 전체 본문 2 MiB, 정식 제목 255바이트까지 저장할 수 있다. 나무마크 입력의 문서 포함은 확장하지 않는다. 요청 틀이나 `--wiki-data`처럼 위키 데이터 제공자가 하나라도 있으면 일치하는 틀이 없는 `{{...}}`는 생략되지 않고 빨간 링크로 렌더링된다.
+툴바의 `Templates` 버튼은 틀 이름과 틀 본문(위키텍스트)을 입력하는 대화 상자를 연다. 저장한 틀은 이 브라우저의 `localStorage`(`rwikitext.templates.v1`)에만 보관되고, 매 변환·미리보기 요청에 함께 전송된다. 이름을 입력하면 `/api/templates/resolve`가 정규화한 정식 제목을 보여 주며, 같은 정식 제목의 `--wiki-data` 틀보다 요청에 담긴 틀이 우선한다. 이름 앞에 `:`을 붙이면(`:Main_Page`) 대문 이름공간 키로 저장되어 `{{:Page}}` 호출을 확장하고, 그렇지 않은 제목은 `Template:` 아래에 놓인다. 페이지 존재 여부와 파일 정보는 계속 `--wiki-data`에서만 조회한다. 한 번에 128개, 틀 본문당 256 KiB, 전체 본문 2 MiB, 정식 제목 255바이트까지 저장할 수 있다. 나무마크 입력의 문서 포함은 확장하지 않는다.
+
+템플릿을 하나라도 저장하면 위키 데이터 조회가 활성화된다. `--wiki-data` 없이 템플릿만 저장한 경우 `WikiData::page_exists`가 알 수 없음(`Ok(None)`)을 반환하고 현재 렌더러는 이를 없는 문서로 취급하므로, 모든 `[[...]]` 내부 링크가 빨간 링크가 되고 `#ifexist`는 거짓을 돌려준다. 또한 요청 틀이나 `--wiki-data`처럼 위키 데이터 제공자가 하나라도 있으면 일치하는 틀이 없는 `{{...}}`는 생략되지 않고 빨간 링크로 렌더링된다. 이 때문에 요청 틀이 있는 경우 `--strict`에서도 일치하지 않는 틀 호출은 변환 손실 400이 아니라 빨간 링크 200으로 끝난다.
 
 ### 네이티브 바인딩
 
@@ -263,7 +265,9 @@ cargo run --locked -- serve [--port PORT] [--bind ADDR]
 
 The web UI provides source and target format selectors, a `Strict` toggle, and server-side conversion timing in microseconds (`µs`) at the top. Editing the source text on the left updates the raw output on the right; preview HTML is requested lazily via `/api/preview` only when the `Preview` tab is active and rendered inside a sandboxed `<iframe>`.
 
-The toolbar's `Templates` button opens a dialog for a template name and its wikitext body. Saved templates live only in this browser's `localStorage` (`rwikitext.templates.v1`) and are sent with every conversion and preview request. Typing a name shows the canonical title returned by `/api/templates/resolve`; a request template overrides a `--wiki-data` template with the same canonical title. Page existence and file information still come only from `--wiki-data`. Limits are 128 templates, 256 KiB per template body, 2 MiB total body size, and a 255-byte canonical title. NamuMark input does not expand document includes. When a request template or `--wiki-data` supplies wiki data, an unmatched `{{...}}` renders as a red link instead of being omitted.
+The toolbar's `Templates` button opens a dialog for a template name and its wikitext body. Saved templates live only in this browser's `localStorage` (`rwikitext.templates.v1`) and are sent with every conversion and preview request. Typing a name shows the canonical title returned by `/api/templates/resolve`; a request template overrides a `--wiki-data` template with the same canonical title. A leading `:` (`:Main_Page`) stores a main-namespace key that expands `{{:Page}}`; otherwise an unqualified title falls under `Template:`. Page existence and file information still come only from `--wiki-data`. Limits are 128 templates, 256 KiB per template body, 2 MiB total body size, and a 255-byte canonical title. NamuMark input does not expand document includes.
+
+Saving any template activates wiki-data lookups. Without `--wiki-data`, `WikiData::page_exists` returns unknown (`Ok(None)`) and the current renderer treats that as missing: all internal `[[...]]` links render red and `#ifexist` returns false. When a request template or `--wiki-data` supplies wiki data, an unmatched `{{...}}` renders as a red link instead of being omitted. As a result, with request templates, `--strict` returns HTTP 200 with a red link for an unmatched transclusion instead of HTTP 400 for conversion loss.
 
 #### Native bindings
 

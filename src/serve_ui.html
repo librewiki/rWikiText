@@ -15,6 +15,7 @@
       --muted: #59636e;
       --accent: #0969da;
       --accent-soft: #ddf4ff;
+      --accent-contrast: #ffffff;
       --danger: #cf222e;
       --danger-soft: #ffebe9;
       --warn: #9a6700;
@@ -33,7 +34,8 @@
         --muted: #8b949e;
         --accent: #58a6ff;
         --accent-soft: rgba(56, 139, 253, 0.15);
-        --danger: #f85149;
+        --accent-contrast: #0d1117;
+        --danger: #ff7b72;
         --danger-soft: rgba(248, 81, 73, 0.15);
         --warn: #d29922;
         --warn-soft: rgba(187, 128, 9, 0.18);
@@ -324,7 +326,7 @@
       padding: 0 5px;
       border-radius: 999px;
       background: var(--accent);
-      color: #ffffff;
+      color: var(--accent-contrast);
       font-family: var(--mono);
       font-size: 11px;
       font-weight: 700;
@@ -573,7 +575,7 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
       </section>
     </main>
 
-    <dialog id="templates-dialog" class="template-modal" aria-labelledby="templates-heading">
+    <dialog id="templates-dialog" class="template-modal" aria-labelledby="templates-heading" aria-modal="true">
       <div class="template-modal-body">
         <div class="template-modal-header">
           <h2 id="templates-heading">Templates</h2>
@@ -581,7 +583,10 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
         </div>
         <p id="template-help" class="template-help">
           Enter a template name and its wikitext body. Templates are stored only in this browser and
-          sent with each conversion and preview request.
+          sent with each conversion and preview request. Saving any template activates wiki-data
+          lookups; without <code>--wiki-data</code>, all internal links and <code>#ifexist</code> are
+          treated as missing. A leading <code>:</code> stores a main-namespace key (for example
+          <code>:Main_Page</code>).
         </p>
         <label class="field template-field">
           <span>Name</span>
@@ -1078,6 +1083,26 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
         templateError.hidden = true;
       }
 
+      async function resolveTitle(name) {
+        const response = await fetch("/api/templates/resolve", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ names: [name] })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.error || response.statusText);
+        }
+        const result = data.resolved && data.resolved[0];
+        if (!result) {
+          throw new Error("Could not resolve template name.");
+        }
+        if (!result.title) {
+          throw new Error(result.error || "Invalid template name.");
+        }
+        return result.title;
+      }
+
       async function refreshNamePreview() {
         clearTimeout(templateNameTimer);
         if (editingTitle) {
@@ -1092,37 +1117,14 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
           return;
         }
         try {
-          const response = await fetch("/api/templates/resolve", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ names: [name] })
-          });
-          const data = await response.json();
-          if (seq !== templateResolveSeq || editingTitle) {
+          const title = await resolveTitle(name);
+          if (seq !== templateResolveSeq || editingTitle || templateName.value !== name) {
             return;
           }
-          if (!response.ok) {
-            setTemplatePreview(null);
-            showTemplateError(
-              `Could not resolve template name: ${data.error || response.statusText}`
-            );
-            return;
-          }
-          const result = data.resolved && data.resolved[0];
-          if (!result) {
-            setTemplatePreview(null);
-            showTemplateError("Could not resolve template name.");
-            return;
-          }
-          if (result.title) {
-            clearTemplateError();
-            setTemplatePreview(result.title);
-          } else {
-            setTemplatePreview(null);
-            showTemplateError(result.error || "Invalid template name.");
-          }
+          clearTemplateError();
+          setTemplatePreview(title);
         } catch (err) {
-          if (seq !== templateResolveSeq) {
+          if (seq !== templateResolveSeq || editingTitle || templateName.value !== name) {
             return;
           }
           setTemplatePreview(null);
@@ -1172,24 +1174,61 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
         persistTemplates();
         renderTemplateList();
         updateTemplatesCount();
+        if (templatesDialog.open) {
+          templateName.focus();
+        }
         runConvert();
       }
 
-      function saveTemplate() {
+      async function saveTemplate() {
         clearTemplateError();
-        const title = editingTitle || templatePreviewTitle;
+        let title = editingTitle;
         if (!title) {
-          showTemplateError("Enter a valid template name.");
-          return;
+          const name = templateName.value;
+          if (!name.trim()) {
+            setTemplatePreview(null);
+            showTemplateError("Enter a valid template name.");
+            return;
+          }
+          const previousSaveLabel = templateSave.textContent;
+          templateSave.disabled = true;
+          templateSave.textContent = "Resolving...";
+          try {
+            title = await resolveTitle(name);
+          } catch (err) {
+            setTemplatePreview(null);
+            if (templateName.value !== name) {
+              refreshNamePreview();
+            } else {
+              showTemplateError(`Could not resolve template name: ${err.message}`);
+            }
+            return;
+          }
+          if (templateName.value !== name) {
+            setTemplatePreview(null);
+            clearTemplateError();
+            refreshNamePreview();
+            return;
+          }
+          const confirmedOverwrite = previousSaveLabel === `Overwrite "${title}"`;
+          setTemplatePreview(title);
+          if (templates.has(title) && !confirmedOverwrite) {
+            showTemplateError(
+              `A template named "${title}" already exists. Click Overwrite to replace it.`
+            );
+            return;
+          }
         }
         const body = templateBody.value;
         const bodyBytes = utf8Length(body);
         if (utf8Length(title) > 255) {
           showTemplateError("Canonical title is too long (maximum 255 bytes).");
+          updateSaveButton();
           return;
         }
         if (bodyBytes > MAX_TEMPLATE_BODY_BYTES) {
           showTemplateError("Template body is too large (maximum 256 KiB).");
+          updateSaveButton();
           return;
         }
         let totalBytes = 0;
@@ -1201,10 +1240,12 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
         }
         if (totalBytes + bodyBytes > MAX_TEMPLATE_TOTAL_BYTES) {
           showTemplateError("Total template body size would exceed 2 MiB.");
+          updateSaveButton();
           return;
         }
         if (templates.size >= MAX_TEMPLATES && !templates.has(title)) {
           showTemplateError("At most 128 templates can be stored.");
+          updateSaveButton();
           return;
         }
         templates.set(title, { title, body, updated: Date.now() });
@@ -1212,6 +1253,9 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
         resetTemplateForm();
         renderTemplateList();
         updateTemplatesCount();
+        if (templatesDialog.open) {
+          templateName.focus();
+        }
         runConvert();
       }
 
@@ -1239,6 +1283,14 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
           templatesDialog.removeAttribute("open");
         }
         templatesBtn.focus();
+      }
+
+      function dialogFocusables() {
+        return Array.from(
+          templatesDialog.querySelectorAll(
+            'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((element) => element.getClientRects().length > 0);
       }
 
       function setActiveTab(tab) {
@@ -1342,6 +1394,37 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
       templatesDialog.addEventListener("cancel", (event) => {
         event.preventDefault();
         closeTemplatesDialog();
+      });
+
+      templatesDialog.addEventListener("keydown", (event) => {
+        if (!templatesDialog.open) {
+          return;
+        }
+        if (event.key === "Escape") {
+          event.preventDefault();
+          closeTemplatesDialog();
+          return;
+        }
+        if (event.key !== "Tab") {
+          return;
+        }
+        const focusables = dialogFocusables();
+        if (focusables.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (event.shiftKey) {
+          if (active === first || !templatesDialog.contains(active)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !templatesDialog.contains(active)) {
+          event.preventDefault();
+          first.focus();
+        }
       });
 
       templatesDialog.addEventListener("click", (event) => {

@@ -1,0 +1,20 @@
+{
+  "target": [
+    { "input": "안내", "title": "Template:안내" },
+    { "input": "Template:안내", "title": "Template:안내" },
+    { "input": "template:안내", "title": "Template:안내" },
+    { "input": "틀:안내", "title": "Template:틀:안내" },
+    { "input": ":문서", "title": "문서" },
+    { "input": ":Main_Page", "title": "Main_Page" },
+    { "input": "안내 안내", "title": "Template:안내_안내" },
+    { "input": "안내#s", "title": "Template:안내#s" },
+    { "input": "<!--c-->안내", "title": "Template:안내" }
+  ],
+  "lookup": [
+    { "input": "안내", "title": "Template:안내" },
+    { "input": ":Main_Page", "title": "Main_Page" },
+    { "input": "안내#s", "title": "Template:안내" },
+    { "input": "Template:안내#s", "title": "Template:안내" }
+  ],
+  "invalid": ["", "  ", "안내|", "안내:", ":", "a\nb", "Template:_", "Main_Page:"]
+}

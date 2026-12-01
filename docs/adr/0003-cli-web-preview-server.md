@@ -19,10 +19,14 @@ For non-HTML targets, `POST /api/preview` renders `wikitext` and `namumark` thro
 
 `POST /api/convert` and `POST /api/preview` accept an optional `templates` array of `{ "title": String, "body": String }` entries. For each request the server validates the entries and builds a `TemplateOverlay` that implements `WikiData`. `template_text` returns a request entry first and otherwise delegates to the `--wiki-data` provider; `page_exists` and `file_info` delegate only to `--wiki-data`. The overlay exists for a single request, so the server keeps no template state across requests.
 
+`canonical_template_title` produces both `Template:` keys and main-namespace keys: a leading `:` (`:Main_Page`) stores `Main_Page`, which the converter uses for `{{:Page}}`. Validation therefore accepts a title when either the title itself or `:title` canonicalizes to it. A canonical title may not end with `:`.
+
 `POST /api/templates/resolve` is the stateless normalization authority used by the web UI. It accepts `{ "names": [String] }` and returns a canonical title or a per-name error for each input. The browser stores entries only in `localStorage` under `rwikitext.templates.v1`; the server re-validates every submitted title before conversion. A request entry takes precedence over a `--wiki-data` template with the same canonical title.
 
 Limits are 128 entries per request, 255 bytes per canonical title, 256 KiB per template body, and 2 MiB of total template body bytes.
 
-When any wiki data provider is present, an unmatched `{{...}}` renders as a red link instead of being omitted with a `ConversionLoss` diagnostic. This matches existing `--wiki-data` behavior, but it is a deliberate change for requests that supply templates without `--wiki-data`.
+When any wiki data provider is present, an unmatched `{{...}}` renders as a red link instead of being omitted with a `ConversionLoss` diagnostic. This matches existing `--wiki-data` behavior, but it is a deliberate change for requests that supply templates without `--wiki-data`. A request template also changes strict-mode behavior for unmatched transclusions from conversion-loss/HTTP 400 to red-link/HTTP 200.
+
+Supplying request templates also activates wiki-data lookups. Without `--wiki-data`, `WikiData::page_exists` returns unknown (`Ok(None)`), which the current renderer treats as missing: all internal links render red and `#ifexist` is false. Changing that library contract (treating `Ok(None)` as unknown) is follow-up work in #109, not part of this ADR.
 
 This is interim over the v1 `WikiData::template_text` model. The ADR 0004 / #103 template recovery migration remains future work, and the library crate, C ABI, and stateless server design are unchanged.

@@ -28,13 +28,13 @@ The current page and site settings that determine how wikitext is interpreted, i
 
 Inclusion of content from another wiki page, often a template evaluated with arguments supplied at the point of inclusion.
 
-**Browser template**
-
-A template entered in the CLI web preview UI, stored only in the browser's `localStorage`, and sent with individual conversion and preview requests. It overrides a `--wiki-data` template with the same **Canonical template title**.
-
 **Canonical template title**
 
-The normalized page title the converter uses to look up a transcluded template. A recognized English namespace is kept with canonical casing; otherwise the title falls under `Template:`. Whitespace and underscores are normalized, the first character is uppercased, and any `#fragment` is dropped.
+The normalized page title the converter uses to look up a transcluded template. A leading `:` addresses the main namespace and is removed (`:Main_Page` → `Main_Page`); only an otherwise-unqualified title falls under `Template:`. A recognized English namespace is kept with canonical casing. Whitespace and underscores are normalized, the first character is uppercased, any `#fragment` is dropped, and the result may not end with `:`.
+
+**Browser template**
+
+A template entered in the CLI web preview UI, stored only in the browser's `localStorage`, and sent with individual conversion and preview requests. It overrides a `--wiki-data` template with the same **Canonical template title**. Supplying any browser template activates wiki-data lookups; without `--wiki-data`, the current contract treats page existence as missing.
 
 **Conversion loss**
 

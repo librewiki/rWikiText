@@ -426,10 +426,15 @@ fn canonical_template_title(name: &str) -> Option<String> {
         return None;
     }
     let result = normalize_page(page);
-    if result.is_empty() {
+    if result.is_empty() || result.ends_with(':') {
         return None;
     }
     Some(result)
+}
+
+fn is_canonical_template_key(title: &str) -> bool {
+    canonical_template_title(title) == Some(title.to_owned())
+        || canonical_template_title(&format!(":{title}")) == Some(title.to_owned())
 }
 
 fn validate_templates(templates: &[TemplateInput]) -> Result<HashMap<String, String>, String> {
@@ -448,7 +453,7 @@ fn validate_templates(templates: &[TemplateInput]) -> Result<HashMap<String, Str
                 template.title.len()
             ));
         }
-        if canonical_template_title(&template.title).as_deref() != Some(template.title.as_str()) {
+        if !is_canonical_template_key(&template.title) {
             return Err(format!(
                 "templates[{index}]: title {:?} is not canonical; resolve it with POST /api/templates/resolve",
                 template.title
@@ -852,6 +857,56 @@ mod tests {
         }
     }
 
+    fn title_vectors() -> serde_json::Value {
+        serde_json::from_str(include_str!(
+            "../tests/fixtures/template-title-vectors.json"
+        ))
+        .expect("parse template title vectors")
+    }
+
+    #[test]
+    fn canonical_template_title_matches_shared_vectors() {
+        let fixture = title_vectors();
+        for vector in fixture["target"].as_array().expect("target vectors") {
+            let input = vector["input"].as_str().expect("target input");
+            let expected = vector["title"]
+                .as_str()
+                .expect("target title")
+                .split('#')
+                .next()
+                .unwrap_or("");
+            assert_eq!(
+                canonical_template_title(input).as_deref(),
+                Some(expected),
+                "input {input:?}"
+            );
+        }
+        for vector in fixture["lookup"].as_array().expect("lookup vectors") {
+            let input = vector["input"].as_str().expect("lookup input");
+            assert_eq!(
+                canonical_template_title(input).as_deref(),
+                Some(vector["title"].as_str().expect("lookup title")),
+                "input {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn canonical_template_title_rejects_invalid_shared_vectors() {
+        let fixture = title_vectors();
+        for input in fixture["invalid"].as_array().expect("invalid vectors") {
+            let input = input.as_str().expect("invalid input");
+            assert_eq!(canonical_template_title(input), None, "input {input:?}");
+        }
+    }
+
+    #[test]
+    fn canonical_template_title_rejects_empty_page_parts() {
+        for name in ["Template:_", "Main_Page:", ":"] {
+            assert_eq!(canonical_template_title(name), None, "name {name:?}");
+        }
+    }
+
     #[test]
     fn canonical_template_title_normalizes_expected_vectors() {
         for (name, expected) in [
@@ -860,6 +915,7 @@ mod tests {
             ("template:안내", "Template:안내"),
             ("틀:안내", "Template:틀:안내"),
             (":문서", "문서"),
+            (":Main_Page", "Main_Page"),
             ("안내 안내", "Template:안내_안내"),
             ("안내#s", "Template:안내"),
             ("<!--c-->안내", "Template:안내"),
@@ -959,12 +1015,24 @@ mod tests {
         assert!(error.contains("templates[1]"), "{error}");
         assert!(error.contains("duplicate"), "{error}");
 
-        for title in ["안내", "안내|", "Template:"] {
+        for title in ["template:안내", "안내|", "Template:"] {
             let invalid = [template(title, "body")];
             let error = validate_templates(&invalid).expect_err("invalid title");
             assert!(error.contains("templates[0]"), "{error}");
             assert!(error.contains("not canonical"), "{error}");
         }
+    }
+
+    #[test]
+    fn validate_templates_accepts_main_namespace_keys() {
+        let templates = [
+            template("Main_Page", "MAIN"),
+            template("Template:Main_Page", "TPL"),
+        ];
+        let entries = validate_templates(&templates).expect("main namespace keys");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries["Main_Page"], "MAIN");
+        assert_eq!(entries["Template:Main_Page"], "TPL");
     }
 
     #[test]
@@ -1029,6 +1097,68 @@ mod tests {
         let malformed = br#"{"names":["invalid}"#;
         assert_eq!(handle_resolve(malformed).status, 400);
         assert_eq!(handle_resolve(br#"{}"#).status, 400);
+    }
+
+    #[test]
+    fn resolve_titles_are_always_storable() {
+        let corpus = [
+            "",
+            " ",
+            ":",
+            "::",
+            "::foo",
+            ":foo",
+            ":Main_Page",
+            "Main_Page",
+            "Template:_",
+            "Template:",
+            "template:_",
+            "Template:안내",
+            "틀:_",
+            "a:b",
+            "a b",
+            "a#b",
+            "<!--x-->",
+            "&amp;",
+            "안내|",
+            "안내#s",
+            "Template:Main_Page",
+            "Main_Page:",
+            ":Template:_",
+            ":Main_Page#s",
+        ];
+        let body = serde_json::json!({ "names": corpus }).to_string();
+        let response = handle_resolve(body.as_bytes());
+        assert_eq!(response.status, 200);
+        let json: serde_json::Value =
+            serde_json::from_slice(&response.body).expect("resolve response json");
+        let resolved = json["resolved"].as_array().expect("resolved array");
+        assert_eq!(resolved.len(), corpus.len());
+        for (index, entry) in resolved.iter().enumerate() {
+            assert_eq!(entry["name"], corpus[index]);
+            match entry.get("title").and_then(|title| title.as_str()) {
+                Some(title) => {
+                    assert!(
+                        is_canonical_template_key(title),
+                        "resolved title {title:?} from {:?} is not storable",
+                        corpus[index]
+                    );
+                    assert!(!title.is_empty(), "empty title from {:?}", corpus[index]);
+                    assert!(
+                        !title.ends_with(':'),
+                        "trailing colon title {title:?} from {:?}",
+                        corpus[index]
+                    );
+                }
+                None => assert!(
+                    entry
+                        .get("error")
+                        .and_then(|error| error.as_str())
+                        .is_some(),
+                    "entry without title or error: {entry}"
+                ),
+            }
+        }
     }
 
     #[test]

@@ -263,6 +263,93 @@ fn serve_request_templates_compose_with_wiki_data_nested_templates() {
 }
 
 #[test]
+fn serve_request_templates_sort_main_and_template_namespace() {
+    let server = ServerGuard::spawn(&["--bind", "127.0.0.1", "--port", "0"]);
+    let body = json!({
+        "source": "wikitext",
+        "target": "html",
+        "input": "{{:Main_Page}} {{Main_Page}}",
+        "templates": [
+            {"title": "Main_Page", "body": "MAIN"},
+            {"title": "Template:Main_Page", "body": "TPL"}
+        ]
+    })
+    .to_string();
+    let (status, _, body) = server.request("POST", "/api/convert", Some(&body));
+    assert_eq!(status, 200, "{body}");
+    let json: Value = serde_json::from_str(&body).expect("parse convert json");
+    let content = json["content"].as_str().unwrap();
+    let main = content.find("MAIN").expect("main namespace body");
+    let tpl = content.find("TPL").expect("template namespace body");
+    assert!(main < tpl, "expected MAIN before TPL in {content:?}");
+}
+
+#[test]
+fn serve_request_templates_render_unknown_links_as_red_without_wiki_data() {
+    let server = ServerGuard::spawn(&["--bind", "127.0.0.1", "--port", "0"]);
+    let body = json!({
+        "source": "wikitext",
+        "target": "html",
+        "input": "{{Hello|world}} [[Some_Page]]",
+        "templates": [{"title": "Template:Hello", "body": "ok"}]
+    })
+    .to_string();
+    let (status, _, body) = server.request("POST", "/api/convert", Some(&body));
+    assert_eq!(status, 200, "{body}");
+    let json: Value = serde_json::from_str(&body).expect("parse convert json");
+    let content = json["content"].as_str().unwrap();
+    assert!(content.contains("ok"), "{body}");
+    assert!(
+        content.contains("./Some_Page?action=edit&amp;redlink=1"),
+        "{body}"
+    );
+}
+
+#[test]
+fn serve_strict_missing_template_without_provider_is_400() {
+    let server = ServerGuard::spawn(&["--bind", "127.0.0.1", "--port", "0"]);
+    let body = json!({
+        "source": "wikitext",
+        "target": "html",
+        "input": "{{Missing}}",
+        "strict": true
+    })
+    .to_string();
+    let (status, _, body) = server.request("POST", "/api/convert", Some(&body));
+    assert_eq!(status, 400, "{body}");
+    let json: Value = serde_json::from_str(&body).expect("parse error json");
+    assert!(
+        json["diagnostics"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty()),
+        "{body}"
+    );
+}
+
+#[test]
+fn serve_strict_missing_template_renders_redlink_with_provider() {
+    let server = ServerGuard::spawn(&["--bind", "127.0.0.1", "--port", "0"]);
+    let body = json!({
+        "source": "wikitext",
+        "target": "html",
+        "input": "{{Missing}}",
+        "strict": true,
+        "templates": [{"title": "Template:Hello", "body": "ok"}]
+    })
+    .to_string();
+    let (status, _, body) = server.request("POST", "/api/convert", Some(&body));
+    assert_eq!(status, 200, "{body}");
+    let json: Value = serde_json::from_str(&body).expect("parse convert json");
+    assert!(
+        json["content"]
+            .as_str()
+            .unwrap()
+            .contains("?action=edit&amp;redlink=1"),
+        "{body}"
+    );
+}
+
+#[test]
 fn serve_request_templates_do_not_affect_page_existence() {
     let server = spawn_with_wiki_data();
     let body = json!({
@@ -319,7 +406,7 @@ fn serve_rejects_invalid_request_templates() {
         "POST",
         "/api/convert",
         Some(&convert(json!([
-            {"title": "안내", "body": "body"}
+            {"title": "template:안내", "body": "body"}
         ]))),
     );
     assert_eq!(status, 400, "{body}");
@@ -408,12 +495,14 @@ fn serve_rejects_invalid_request_templates() {
 fn serve_resolves_template_names() {
     let server = ServerGuard::spawn(&["--bind", "127.0.0.1", "--port", "0"]);
 
-    let body = json!({"names": ["안내", "Template:안내", "틀:안내", "안내|"]}).to_string();
+    let body =
+        json!({"names": ["안내", "Template:안내", "틀:안내", "안내|", ":Main_Page", "Template:_"]})
+            .to_string();
     let (status, _, body) = server.request("POST", "/api/templates/resolve", Some(&body));
     assert_eq!(status, 200, "{body}");
     let json: Value = serde_json::from_str(&body).expect("parse resolve json");
     let resolved = json["resolved"].as_array().expect("resolved array");
-    assert_eq!(resolved.len(), 4);
+    assert_eq!(resolved.len(), 6);
     assert_eq!(resolved[0]["name"], "안내");
     assert_eq!(resolved[0]["title"], "Template:안내");
     assert_eq!(resolved[1]["title"], "Template:안내");
@@ -421,6 +510,11 @@ fn serve_resolves_template_names() {
     assert_eq!(resolved[3]["name"], "안내|");
     assert!(resolved[3]["title"].is_null());
     assert!(resolved[3]["error"].is_string());
+    assert_eq!(resolved[4]["name"], ":Main_Page");
+    assert_eq!(resolved[4]["title"], "Main_Page");
+    assert_eq!(resolved[5]["name"], "Template:_");
+    assert!(resolved[5]["title"].is_null());
+    assert!(resolved[5]["error"].is_string());
 
     let (status, _, body) = server.request("POST", "/api/templates/resolve", Some("{}"));
     assert_eq!(status, 400, "{body}");
@@ -458,6 +552,7 @@ fn serve_ui_includes_template_modal_markup() {
         "id=\"template-name\"",
         "id=\"template-body\"",
         "id=\"templates-count\"",
+        "aria-modal=\"true\"",
         "/api/templates/resolve",
         "rwikitext.templates.v1",
     ] {
