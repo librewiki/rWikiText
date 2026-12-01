@@ -28,6 +28,14 @@ The current page and site settings that determine how wikitext is interpreted, i
 
 Inclusion of content from another wiki page, often a template evaluated with arguments supplied at the point of inclusion.
 
+**Browser template**
+
+A template entered in the CLI web preview UI, stored only in the browser's `localStorage`, and sent with individual conversion and preview requests. It overrides a `--wiki-data` template with the same **Canonical template title**.
+
+**Canonical template title**
+
+The normalized page title the converter uses to look up a transcluded template. A recognized English namespace is kept with canonical casing; otherwise the title falls under `Template:`. Whitespace and underscores are normalized, the first character is uppercased, and any `#fragment` is dropped.
+
 **Conversion loss**
 
 A part of the document meaning that the converted document cannot carry in its output format.

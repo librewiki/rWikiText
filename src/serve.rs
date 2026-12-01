@@ -1,9 +1,10 @@
 use crate::LocalWiki;
 use rwikitext::{
     convert_with_options, ConversionMode, ConversionOptions, ConversionRequest, Diagnostic,
-    DiagnosticKind, Format, WikiContext, WikiData,
+    DiagnosticKind, FileInfo, Format, LookupError, WikiContext, WikiData,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::{self, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
@@ -14,6 +15,10 @@ const INDEX_HTML: &str = include_str!("serve_ui.html");
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_TEMPLATES: usize = 128;
+const MAX_TEMPLATE_BODY_BYTES: usize = 256 * 1024;
+const MAX_TEMPLATE_TOTAL_BYTES: usize = 2 * 1024 * 1024;
+const MAX_TEMPLATE_TITLE_BYTES: usize = 255;
 
 pub struct ServeConfig {
     pub bind: String,
@@ -26,11 +31,19 @@ pub struct ServeConfig {
 }
 
 #[derive(Deserialize)]
+struct TemplateInput {
+    title: String,
+    body: String,
+}
+
+#[derive(Deserialize)]
 struct ConvertApiRequest {
     source: String,
     target: String,
     input: String,
     strict: Option<bool>,
+    #[serde(default)]
+    templates: Option<Vec<TemplateInput>>,
 }
 
 #[derive(Serialize)]
@@ -70,12 +83,33 @@ struct ErrorApiResponse {
 struct PreviewApiRequest {
     format: String,
     content: String,
+    #[serde(default)]
+    templates: Option<Vec<TemplateInput>>,
 }
 
 #[derive(Serialize)]
 struct PreviewApiResponse {
     html: String,
     elapsed_us: u128,
+}
+
+#[derive(Deserialize)]
+struct ResolveApiRequest {
+    names: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct ResolvedTemplateName {
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ResolveApiResponse {
+    resolved: Vec<ResolvedTemplateName>,
 }
 
 struct HttpRequest {
@@ -283,11 +317,264 @@ fn route_request(request: HttpRequest, config: &ServeConfig) -> HttpResponse {
         ("GET", "/") | ("GET", "/index.html") => HttpResponse::html(INDEX_HTML),
         ("POST", "/api/convert") => handle_convert(&request.body, config),
         ("POST", "/api/preview") => handle_preview(&request.body, config),
-        (_, "/" | "/index.html" | "/api/convert" | "/api/preview") => {
+        ("POST", "/api/templates/resolve") => handle_resolve(&request.body),
+        (_, "/" | "/index.html" | "/api/convert" | "/api/preview" | "/api/templates/resolve") => {
             HttpResponse::text(405, "Method Not Allowed", "method not allowed")
         }
         _ => HttpResponse::text(404, "Not Found", "not found"),
     }
+}
+
+// Keep in sync with src/expansion.rs::canonical_template_target and
+// src/inline.rs::normalize_title.
+fn canonical_template_title(name: &str) -> Option<String> {
+    fn uppercase_first(value: &str) -> String {
+        let mut chars = value.chars();
+        chars.next().map_or_else(String::new, |first| {
+            first.to_uppercase().chain(chars).collect()
+        })
+    }
+
+    fn namespace(prefix: &str) -> Option<&'static str> {
+        Some(
+            match prefix.replace(' ', "_").to_ascii_lowercase().as_str() {
+                "media" => "Media",
+                "special" => "Special",
+                "talk" => "Talk",
+                "user" => "User",
+                "user_talk" => "User_talk",
+                "project" => "Project",
+                "project_talk" => "Project_talk",
+                "mediawiki" => "MediaWiki",
+                "mediawiki_talk" => "MediaWiki_talk",
+                "template" => "Template",
+                "template_talk" => "Template_talk",
+                "help" => "Help",
+                "help_talk" => "Help_talk",
+                "file" | "image" => "File",
+                "file_talk" | "image_talk" => "File_talk",
+                "category" => "Category",
+                "category_talk" => "Category_talk",
+                _ => return None,
+            },
+        )
+    }
+
+    // Mirrors `strip_comments` for closed comments. `<nowiki>` handling is
+    // deliberately not reproduced here.
+    fn strip_comments(input: &str) -> String {
+        let mut output = String::with_capacity(input.len());
+        let mut rest = input;
+        while let Some(start) = rest.find("<!--") {
+            output.push_str(&rest[..start]);
+            match rest[start..].find("-->") {
+                Some(end) => rest = &rest[start + end + 3..],
+                None => rest = "",
+            }
+        }
+        output.push_str(rest);
+        output
+    }
+
+    fn normalize_page(title: &str) -> String {
+        let title = title
+            .replace('_', " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join("_");
+        if let Some((prefix, name)) = title.split_once(':') {
+            if let Some(namespace) = namespace(prefix) {
+                return format!(
+                    "{namespace}:{}",
+                    uppercase_first(name.trim_start_matches('_'))
+                );
+            }
+        }
+        uppercase_first(&title)
+    }
+
+    let name = strip_comments(name);
+    let name = html_escape::decode_html_entities(&name);
+    let name = name.trim();
+    if name.is_empty()
+        || name
+            .chars()
+            .any(|c| c.is_control() || "[]{}<>|".contains(c))
+    {
+        return None;
+    }
+    let qualified = if let Some(name) = name.strip_prefix(':') {
+        if name.trim().is_empty() {
+            return None;
+        }
+        name.trim().to_owned()
+    } else {
+        let recognized = name
+            .split_once(':')
+            .is_some_and(|(prefix, _)| namespace(prefix).is_some());
+        if recognized {
+            name.to_owned()
+        } else {
+            format!("Template:{name}")
+        }
+    };
+    if qualified.ends_with(':') {
+        return None;
+    }
+    let page = qualified.split('#').next().unwrap_or("");
+    if page.is_empty() || page.ends_with(':') {
+        return None;
+    }
+    let result = normalize_page(page);
+    if result.is_empty() {
+        return None;
+    }
+    Some(result)
+}
+
+fn validate_templates(templates: &[TemplateInput]) -> Result<HashMap<String, String>, String> {
+    if templates.len() > MAX_TEMPLATES {
+        return Err(format!(
+            "too many templates: {} entries (maximum {MAX_TEMPLATES})",
+            templates.len()
+        ));
+    }
+    let mut entries = HashMap::with_capacity(templates.len());
+    let mut total_bytes = 0usize;
+    for (index, template) in templates.iter().enumerate() {
+        if template.title.len() > MAX_TEMPLATE_TITLE_BYTES {
+            return Err(format!(
+                "templates[{index}]: canonical title is {} bytes (maximum {MAX_TEMPLATE_TITLE_BYTES})",
+                template.title.len()
+            ));
+        }
+        if canonical_template_title(&template.title).as_deref() != Some(template.title.as_str()) {
+            return Err(format!(
+                "templates[{index}]: title {:?} is not canonical; resolve it with POST /api/templates/resolve",
+                template.title
+            ));
+        }
+        if template.body.len() > MAX_TEMPLATE_BODY_BYTES {
+            return Err(format!(
+                "templates[{index}]: body is {} bytes (maximum {MAX_TEMPLATE_BODY_BYTES})",
+                template.body.len()
+            ));
+        }
+        total_bytes += template.body.len();
+        if total_bytes > MAX_TEMPLATE_TOTAL_BYTES {
+            return Err(format!(
+                "templates[{index}]: total template body size exceeds {MAX_TEMPLATE_TOTAL_BYTES} bytes"
+            ));
+        }
+        if entries
+            .insert(template.title.clone(), template.body.clone())
+            .is_some()
+        {
+            return Err(format!(
+                "templates[{index}]: duplicate template title {:?}",
+                template.title
+            ));
+        }
+    }
+    Ok(entries)
+}
+
+struct TemplateOverlay<'a> {
+    entries: HashMap<String, String>,
+    fallback: Option<&'a LocalWiki>,
+}
+
+impl WikiData for TemplateOverlay<'_> {
+    fn template_text(&self, title: &str) -> Result<Option<String>, LookupError> {
+        if let Some(body) = self.entries.get(title) {
+            return Ok(Some(body.clone()));
+        }
+        match self.fallback {
+            Some(fallback) => fallback.template_text(title),
+            None => Ok(None),
+        }
+    }
+
+    fn page_exists(&self, title: &str) -> Result<Option<bool>, LookupError> {
+        match self.fallback {
+            Some(fallback) => fallback.page_exists(title),
+            None => Ok(None),
+        }
+    }
+
+    fn file_info(&self, title: &str) -> Result<Option<FileInfo>, LookupError> {
+        match self.fallback {
+            Some(fallback) => fallback.file_info(title),
+            None => Ok(None),
+        }
+    }
+}
+
+/// Builds the per-request wiki data provider.
+///
+/// Returns `None` only when the request has no templates and `--wiki-data` was
+/// not supplied, preserving the no-provider behavior (unmatched `{{...}}` is
+/// omitted with a `ConversionLoss` diagnostic). With any provider present,
+/// unmatched `{{...}}` renders as a red link, the same behavior as
+/// `--wiki-data` mode today.
+fn build_overlay<'a>(
+    templates: Option<&[TemplateInput]>,
+    fallback: Option<&'a LocalWiki>,
+) -> Result<Option<TemplateOverlay<'a>>, String> {
+    let templates = templates.unwrap_or(&[]);
+    if templates.is_empty() && fallback.is_none() {
+        return Ok(None);
+    }
+    let entries = validate_templates(templates)?;
+    Ok(Some(TemplateOverlay { entries, fallback }))
+}
+
+fn handle_resolve(body: &[u8]) -> HttpResponse {
+    let payload: ResolveApiRequest = match serde_json::from_slice(body) {
+        Ok(payload) => payload,
+        Err(error) => {
+            return HttpResponse::json(
+                400,
+                "Bad Request",
+                &ErrorApiResponse {
+                    error: format!("invalid JSON request: {error}"),
+                    elapsed_us: None,
+                    diagnostics: Vec::new(),
+                },
+            );
+        }
+    };
+    if payload.names.len() > MAX_TEMPLATES {
+        return HttpResponse::json(
+            400,
+            "Bad Request",
+            &ErrorApiResponse {
+                error: format!(
+                    "too many template names: {} (maximum {MAX_TEMPLATES})",
+                    payload.names.len()
+                ),
+                elapsed_us: None,
+                diagnostics: Vec::new(),
+            },
+        );
+    }
+    let resolved = payload
+        .names
+        .into_iter()
+        .map(|name| match canonical_template_title(&name) {
+            Some(title) => ResolvedTemplateName {
+                name,
+                title: Some(title),
+                error: None,
+            },
+            None => ResolvedTemplateName {
+                name,
+                title: None,
+                error: Some("invalid template name".to_owned()),
+            },
+        })
+        .collect();
+    HttpResponse::json(200, "OK", &ResolveApiResponse { resolved })
 }
 
 fn handle_convert(body: &[u8], config: &ServeConfig) -> HttpResponse {
@@ -299,6 +586,21 @@ fn handle_convert(body: &[u8], config: &ServeConfig) -> HttpResponse {
                 "Bad Request",
                 &ErrorApiResponse {
                     error: format!("invalid JSON request: {error}"),
+                    elapsed_us: None,
+                    diagnostics: Vec::new(),
+                },
+            );
+        }
+    };
+
+    let overlay = match build_overlay(payload.templates.as_deref(), config.wiki_data.as_ref()) {
+        Ok(overlay) => overlay,
+        Err(error) => {
+            return HttpResponse::json(
+                400,
+                "Bad Request",
+                &ErrorApiResponse {
+                    error,
                     elapsed_us: None,
                     diagnostics: Vec::new(),
                 },
@@ -347,7 +649,7 @@ fn handle_convert(body: &[u8], config: &ServeConfig) -> HttpResponse {
     };
     let options = ConversionOptions {
         mode,
-        wiki_data: config.wiki_data.as_ref().map(|data| data as &dyn WikiData),
+        wiki_data: overlay.as_ref().map(|data| data as &dyn WikiData),
         ..ConversionOptions::default()
     };
 
@@ -414,6 +716,21 @@ fn handle_preview(body: &[u8], config: &ServeConfig) -> HttpResponse {
         }
     };
 
+    let overlay = match build_overlay(payload.templates.as_deref(), config.wiki_data.as_ref()) {
+        Ok(overlay) => overlay,
+        Err(error) => {
+            return HttpResponse::json(
+                400,
+                "Bad Request",
+                &ErrorApiResponse {
+                    error,
+                    elapsed_us: None,
+                    diagnostics: Vec::new(),
+                },
+            );
+        }
+    };
+
     let format: Format = match payload.format.parse() {
         Ok(format) => format,
         Err(error) => {
@@ -436,7 +753,7 @@ fn handle_preview(body: &[u8], config: &ServeConfig) -> HttpResponse {
     };
     let options = ConversionOptions {
         mode: ConversionMode::BestEffort,
-        wiki_data: config.wiki_data.as_ref().map(|data| data as &dyn WikiData),
+        wiki_data: overlay.as_ref().map(|data| data as &dyn WikiData),
         ..ConversionOptions::default()
     };
 
@@ -514,4 +831,217 @@ fn write_response(stream: &mut TcpStream, response: &HttpResponse) -> io::Result
     stream.write_all(header.as_bytes())?;
     stream.write_all(&response.body)?;
     stream.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture_wiki() -> LocalWiki {
+        LocalWiki::load(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/wiki-data.json"
+        ))
+        .expect("load wiki fixture")
+    }
+
+    fn template(title: &str, body: &str) -> TemplateInput {
+        TemplateInput {
+            title: title.to_owned(),
+            body: body.to_owned(),
+        }
+    }
+
+    #[test]
+    fn canonical_template_title_normalizes_expected_vectors() {
+        for (name, expected) in [
+            ("안내", "Template:안내"),
+            ("Template:안내", "Template:안내"),
+            ("template:안내", "Template:안내"),
+            ("틀:안내", "Template:틀:안내"),
+            (":문서", "문서"),
+            ("안내 안내", "Template:안내_안내"),
+            ("안내#s", "Template:안내"),
+            ("<!--c-->안내", "Template:안내"),
+        ] {
+            assert_eq!(
+                canonical_template_title(name).as_deref(),
+                Some(expected),
+                "name {name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn canonical_template_title_rejects_invalid_names() {
+        for name in ["", "  ", "안내|", "안내:", ":", "a\nb"] {
+            assert_eq!(canonical_template_title(name), None, "name {name:?}");
+        }
+    }
+
+    #[test]
+    fn template_overlay_prefers_request_entries_over_fallback() {
+        let wiki = fixture_wiki();
+        let templates = [
+            template("Template:Message", "request"),
+            template("Template:OnlyRequest", "value"),
+        ];
+        let overlay = build_overlay(Some(&templates), Some(&wiki))
+            .expect("overlay")
+            .expect("provider");
+
+        assert_eq!(
+            overlay
+                .template_text("Template:Message")
+                .unwrap()
+                .as_deref(),
+            Some("request")
+        );
+        assert_eq!(
+            overlay
+                .template_text("Template:OnlyRequest")
+                .unwrap()
+                .as_deref(),
+            Some("value")
+        );
+        assert_eq!(
+            overlay.template_text("Template:Inner").unwrap().as_deref(),
+            Some("<noinclude>Documentation</noinclude><includeonly>'''{{{1}}}'''</includeonly>")
+        );
+        assert_eq!(overlay.template_text("Template:Missing").unwrap(), None);
+    }
+
+    #[test]
+    fn template_overlay_delegates_page_exists_and_file_info() {
+        let wiki = fixture_wiki();
+        let overlay = build_overlay(Some(&[]), Some(&wiki))
+            .expect("overlay")
+            .expect("provider");
+
+        assert_eq!(overlay.page_exists("Main_Page").unwrap(), Some(true));
+        assert_eq!(overlay.page_exists("Missing").unwrap(), Some(false));
+        assert_eq!(overlay.page_exists("Unknown").unwrap(), None);
+        let file = overlay
+            .file_info("File:Example.png")
+            .unwrap()
+            .expect("file");
+        assert_eq!(file.url, "https://example.org/example.png");
+        assert_eq!(file.width, Some(400));
+        assert_eq!(file.height, Some(200));
+
+        let no_fallback = TemplateOverlay {
+            entries: HashMap::new(),
+            fallback: None,
+        };
+        assert_eq!(no_fallback.page_exists("Main_Page").unwrap(), None);
+        assert_eq!(no_fallback.file_info("File:Example.png").unwrap(), None);
+    }
+
+    #[test]
+    fn validate_templates_accepts_canonical_entries() {
+        let templates = [
+            template("Template:안내", "{{{1}}}"),
+            template("Template:안내_안내", "body"),
+        ];
+        let entries = validate_templates(&templates).expect("valid templates");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries["Template:안내"], "{{{1}}}");
+        assert_eq!(entries["Template:안내_안내"], "body");
+    }
+
+    #[test]
+    fn validate_templates_rejects_duplicates_and_invalid_titles() {
+        let duplicate = [
+            template("Template:Same", "one"),
+            template("Template:Same", "two"),
+        ];
+        let error = validate_templates(&duplicate).expect_err("duplicate");
+        assert!(error.contains("templates[1]"), "{error}");
+        assert!(error.contains("duplicate"), "{error}");
+
+        for title in ["안내", "안내|", "Template:"] {
+            let invalid = [template(title, "body")];
+            let error = validate_templates(&invalid).expect_err("invalid title");
+            assert!(error.contains("templates[0]"), "{error}");
+            assert!(error.contains("not canonical"), "{error}");
+        }
+    }
+
+    #[test]
+    fn validate_templates_enforces_entry_count_and_size_limits() {
+        let too_many: Vec<_> = (0..=MAX_TEMPLATES)
+            .map(|index| template(&format!("Template:T{index}"), ""))
+            .collect();
+        let error = validate_templates(&too_many).expect_err("entry count");
+        assert!(error.contains("too many templates"), "{error}");
+
+        let oversized_body = [template(
+            "Template:Big",
+            &"x".repeat(MAX_TEMPLATE_BODY_BYTES + 1),
+        )];
+        let error = validate_templates(&oversized_body).expect_err("body size");
+        assert!(error.contains("templates[0]"), "{error}");
+        assert!(error.contains("body is"), "{error}");
+
+        let oversized_total: Vec<_> = (0..9)
+            .map(|index| {
+                template(
+                    &format!("Template:Total{index}"),
+                    &"x".repeat(MAX_TEMPLATE_BODY_BYTES),
+                )
+            })
+            .collect();
+        let error = validate_templates(&oversized_total).expect_err("total size");
+        assert!(error.contains("templates[8]"), "{error}");
+        assert!(error.contains("total template body size"), "{error}");
+
+        let long_title = format!("Template:{}", "A".repeat(247));
+        assert_eq!(long_title.len(), 256);
+        let oversized_title = [template(&long_title, "")];
+        let error = validate_templates(&oversized_title).expect_err("title size");
+        assert!(error.contains("canonical title is 256 bytes"), "{error}");
+    }
+
+    #[test]
+    fn resolve_api_reports_title_and_error_per_name() {
+        let response = handle_resolve(
+            br#"{"names":["Template:\uc548\ub0b4","\uc548\ub0b4","\ud2c0:\uc548\ub0b4","\uc548\ub0b4|"]}"#,
+        );
+        assert_eq!(response.status, 200);
+        let body: serde_json::Value =
+            serde_json::from_slice(&response.body).expect("resolve response json");
+        let resolved = body["resolved"].as_array().expect("resolved array");
+        assert_eq!(resolved.len(), 4);
+        assert_eq!(resolved[0]["name"], "Template:안내");
+        assert_eq!(resolved[0]["title"], "Template:안내");
+        assert_eq!(resolved[1]["title"], "Template:안내");
+        assert_eq!(resolved[2]["title"], "Template:틀:안내");
+        assert_eq!(resolved[3]["name"], "안내|");
+        assert!(resolved[3]["title"].is_null());
+        assert!(resolved[3]["error"].is_string());
+
+        let empty = br#"{"names":[""]}"#;
+        assert_eq!(
+            handle_resolve(empty).status,
+            200,
+            "empty name is reported per name"
+        );
+        let malformed = br#"{"names":["invalid}"#;
+        assert_eq!(handle_resolve(malformed).status, 400);
+        assert_eq!(handle_resolve(br#"{}"#).status, 400);
+    }
+
+    #[test]
+    fn build_overlay_returns_none_when_no_templates_and_no_fallback() {
+        assert!(build_overlay(None, None).expect("build").is_none());
+        assert!(build_overlay(Some(&[]), None).expect("build").is_none());
+        assert!(build_overlay(Some(&[template("Template:A", "body")]), None)
+            .expect("build")
+            .is_some());
+
+        let wiki = fixture_wiki();
+        assert!(build_overlay(Some(&[]), Some(&wiki))
+            .expect("build")
+            .is_some());
+    }
 }

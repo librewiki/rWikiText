@@ -14,3 +14,15 @@ For non-HTML targets, `POST /api/preview` renders `wikitext` and `namumark` thro
 
 - The library crate and C ABI (`src/lib.rs`, `src/ffi.rs`) remain unaffected by web server code or extra dependencies.
 - The server targets local interactive use (one OS thread per connection, bounded header/body sizes, and socket timeouts) rather than internet-facing production hosting.
+
+## Request-scoped template overlay
+
+`POST /api/convert` and `POST /api/preview` accept an optional `templates` array of `{ "title": String, "body": String }` entries. For each request the server validates the entries and builds a `TemplateOverlay` that implements `WikiData`. `template_text` returns a request entry first and otherwise delegates to the `--wiki-data` provider; `page_exists` and `file_info` delegate only to `--wiki-data`. The overlay exists for a single request, so the server keeps no template state across requests.
+
+`POST /api/templates/resolve` is the stateless normalization authority used by the web UI. It accepts `{ "names": [String] }` and returns a canonical title or a per-name error for each input. The browser stores entries only in `localStorage` under `rwikitext.templates.v1`; the server re-validates every submitted title before conversion. A request entry takes precedence over a `--wiki-data` template with the same canonical title.
+
+Limits are 128 entries per request, 255 bytes per canonical title, 256 KiB per template body, and 2 MiB of total template body bytes.
+
+When any wiki data provider is present, an unmatched `{{...}}` renders as a red link instead of being omitted with a `ConversionLoss` diagnostic. This matches existing `--wiki-data` behavior, but it is a deliberate change for requests that supply templates without `--wiki-data`.
+
+This is interim over the v1 `WikiData::template_text` model. The ADR 0004 / #103 template recovery migration remains future work, and the library crate, C ABI, and stateless server design are unchanged.
