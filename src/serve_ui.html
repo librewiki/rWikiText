@@ -15,6 +15,7 @@
       --muted: #59636e;
       --accent: #0969da;
       --accent-soft: #ddf4ff;
+      --accent-contrast: #ffffff;
       --danger: #cf222e;
       --danger-soft: #ffebe9;
       --warn: #9a6700;
@@ -33,7 +34,8 @@
         --muted: #8b949e;
         --accent: #58a6ff;
         --accent-soft: rgba(56, 139, 253, 0.15);
-        --danger: #f85149;
+        --accent-contrast: #0d1117;
+        --danger: #ff7b72;
         --danger-soft: rgba(248, 81, 73, 0.15);
         --warn: #d29922;
         --warn-soft: rgba(187, 128, 9, 0.18);
@@ -103,7 +105,7 @@
       cursor: pointer;
     }
 
-    select:focus, button:focus, textarea:focus {
+    select:focus, button:focus, textarea:focus, input:focus {
       outline: 2px solid var(--accent);
       outline-offset: -1px;
     }
@@ -314,6 +316,178 @@
       margin: 0;
       padding-left: 18px;
     }
+
+    .count-badge {
+      display: inline-flex;
+      min-width: 18px;
+      height: 18px;
+      align-items: center;
+      justify-content: center;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--accent-contrast);
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .count-badge[hidden] {
+      display: none;
+    }
+
+    dialog.template-modal {
+      width: min(640px, calc(100vw - 32px));
+      max-height: calc(100vh - 48px);
+      padding: 0;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+    }
+
+    dialog.template-modal[open] {
+      display: flex;
+      flex-direction: column;
+      overflow: auto;
+    }
+
+    dialog.template-modal::backdrop {
+      background: rgba(0, 0, 0, 0.48);
+    }
+
+    .template-modal-body {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 16px 18px;
+    }
+
+    .template-modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .template-modal-header h2 {
+      margin: 0;
+      font-size: 16px;
+    }
+
+    .template-help,
+    .template-title-preview,
+    .template-empty,
+    .template-item-meta {
+      margin: 0;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .template-title-preview {
+      min-height: 1.45em;
+      font-family: var(--mono);
+    }
+
+    .template-field {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 4px;
+    }
+
+    .template-field input,
+    .template-field textarea {
+      width: 100%;
+      font: inherit;
+      font-size: 13px;
+      color: var(--text);
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+    }
+
+    .template-field input[readonly] {
+      opacity: 0.7;
+    }
+
+    .template-field textarea#template-body {
+      min-height: 150px;
+      resize: vertical;
+      font-family: var(--mono);
+      line-height: 1.5;
+    }
+
+    .template-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .template-error {
+      margin: 0;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: var(--danger-soft);
+      color: var(--danger);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .template-storage-warning {
+      margin: 0;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: var(--warn-soft);
+      color: var(--warn);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .template-error[hidden],
+    .template-storage-warning[hidden],
+    .template-empty[hidden],
+    .template-actions button[hidden] {
+      display: none;
+    }
+
+    .template-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 220px;
+      overflow: auto;
+    }
+
+    .template-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 6px 8px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface-alt);
+    }
+
+    .template-item-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .template-item-title {
+      font-family: var(--mono);
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
   </style>
 </head>
 <body>
@@ -346,6 +520,10 @@
         </label>
       </div>
       <div class="toolbar-group">
+        <button id="templates-btn" type="button" aria-haspopup="dialog" aria-controls="templates-dialog">
+          Templates
+          <span id="templates-count" class="count-badge" hidden>0</span>
+        </button>
         <span class="metric-badge" id="elapsed-badge" title="Server-side conversion duration">
           <span class="metric-label">Convert</span>
           <span id="elapsed-time">0 µs</span>
@@ -396,6 +574,51 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
         </div>
       </section>
     </main>
+
+    <dialog id="templates-dialog" class="template-modal" aria-labelledby="templates-heading" aria-modal="true">
+      <div class="template-modal-body">
+        <div class="template-modal-header">
+          <h2 id="templates-heading">Templates</h2>
+          <button id="templates-close" type="button" aria-label="Close templates dialog">×</button>
+        </div>
+        <p id="template-help" class="template-help">
+          Enter a template name and its wikitext body. Templates are stored only in this browser and
+          sent with each conversion and preview request. Saving any template activates wiki-data
+          lookups; without <code>--wiki-data</code>, internal <code>[[...]]</code> links render as red
+          links and <code>#ifexist</code> stays false unless <code>--wiki-data</code> supplies page
+          data. A leading <code>:</code> stores a main-namespace key (for example
+          <code>:Main_Page</code>).
+        </p>
+        <label class="field template-field">
+          <span>Name</span>
+          <input
+            id="template-name"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            aria-describedby="template-help template-title-preview"
+          >
+        </label>
+        <p id="template-title-preview" class="template-title-preview" aria-live="polite"></p>
+        <label class="field template-field">
+          <span>Body (wikitext)</span>
+          <textarea
+            id="template-body"
+            spellcheck="false"
+            placeholder="Hello {{{1}}}"
+          ></textarea>
+        </label>
+        <p id="template-error" class="template-error" role="alert" hidden></p>
+        <div class="template-actions">
+          <button id="template-save" type="button" disabled>Save template</button>
+          <button id="template-cancel-edit" type="button" hidden>Cancel edit</button>
+          <button id="template-cancel" type="button">Close</button>
+        </div>
+        <p id="template-storage-warning" class="template-storage-warning" role="status" hidden></p>
+        <p id="template-empty" class="template-empty" hidden>No templates saved.</p>
+        <ul id="template-list" class="template-list" aria-label="Saved templates"></ul>
+      </div>
+    </dialog>
   </div>
 
   <script>
@@ -425,6 +648,25 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
       const previewStatus = document.getElementById("preview-status");
       const previewMount = document.getElementById("preview-mount");
       const diagnosticsBar = document.getElementById("diagnostics-bar");
+      const templatesBtn = document.getElementById("templates-btn");
+      const templatesCount = document.getElementById("templates-count");
+      const templatesDialog = document.getElementById("templates-dialog");
+      const templatesClose = document.getElementById("templates-close");
+      const templateName = document.getElementById("template-name");
+      const templateTitlePreview = document.getElementById("template-title-preview");
+      const templateBody = document.getElementById("template-body");
+      const templateError = document.getElementById("template-error");
+      const templateSave = document.getElementById("template-save");
+      const templateCancelEdit = document.getElementById("template-cancel-edit");
+      const templateCancel = document.getElementById("template-cancel");
+      const templateEmpty = document.getElementById("template-empty");
+      const templateStorageWarning = document.getElementById("template-storage-warning");
+      const templateList = document.getElementById("template-list");
+
+      const TEMPLATE_STORAGE_KEY = "rwikitext.templates.v1";
+      const MAX_TEMPLATES = 128;
+      const MAX_TEMPLATE_BODY_BYTES = 256 * 1024;
+      const MAX_TEMPLATE_TOTAL_BYTES = 2 * 1024 * 1024;
 
       let activeTab = "raw";
       let debounceTimer = null;
@@ -434,6 +676,14 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
       let renderedPreviewVersion = -1;
       let lastResult = { target: targetSelect.value, content: "", ok: false };
       let previewFrame = null;
+      let templates = new Map();
+      let templateStorageOk = true;
+      let editingTitle = null;
+      let templatePreviewTitle = null;
+      let templateNameTimer = null;
+      let templateResolveSeq = 0;
+      let templateResolveFailed = false;
+      let templateSaveResolving = false;
 
       function syncTargetOptions() {
         const source = sourceSelect.value;
@@ -575,7 +825,8 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               format: lastResult.target,
-              content: lastResult.content
+              content: lastResult.content,
+              templates: templatePayload()
             })
           });
           const data = await response.json();
@@ -611,7 +862,7 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
           const response = await fetch("/api/convert", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ source, target, input, strict })
+            body: JSON.stringify({ source, target, input, strict, templates: templatePayload() })
           });
           const data = await response.json();
           if (seq !== convertSeq) {
@@ -658,6 +909,426 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
       function scheduleConvert() {
         clearTimeout(debounceTimer);
         debounceTimer = setTimeout(runConvert, 120);
+      }
+
+      function utf8Length(value) {
+        if (typeof TextEncoder === "function") {
+          return new TextEncoder().encode(value).length;
+        }
+        return value.length;
+      }
+
+      function templatePayload() {
+        return Array.from(templates.values()).map(({ title, body }) => ({ title, body }));
+      }
+
+      function showTemplateStorageWarning(message) {
+        templateStorageWarning.textContent = message;
+        templateStorageWarning.hidden = false;
+      }
+
+      function persistTemplates() {
+        if (!templateStorageOk) {
+          return;
+        }
+        const payload = {
+          version: 1,
+          templates: Array.from(templates.values()).map(({ title, body, updated }) => ({
+            title,
+            body,
+            updated
+          }))
+        };
+        try {
+          window.localStorage.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(payload));
+          templateStorageWarning.hidden = true;
+        } catch {
+          templateStorageOk = false;
+          showTemplateStorageWarning(
+            "Templates are kept in memory only: browser storage is unavailable (quota or security restriction)."
+          );
+        }
+      }
+
+      function loadTemplates() {
+        let raw;
+        try {
+          raw = window.localStorage.getItem(TEMPLATE_STORAGE_KEY);
+        } catch {
+          templateStorageOk = false;
+          showTemplateStorageWarning(
+            "Templates could not be read from browser storage; they will not persist."
+          );
+          return;
+        }
+        if (!raw) {
+          return;
+        }
+        let stored;
+        try {
+          stored = JSON.parse(raw);
+        } catch {
+          return;
+        }
+        if (!stored || stored.version !== 1 || !Array.isArray(stored.templates)) {
+          return;
+        }
+        let totalBytes = 0;
+        let dropped = 0;
+        for (const entry of stored.templates) {
+          if (!entry || typeof entry.title !== "string" || typeof entry.body !== "string") {
+            dropped += 1;
+            continue;
+          }
+          const title = entry.title;
+          const body = entry.body;
+          const bodyBytes = utf8Length(body);
+          if (
+            !title ||
+            title.endsWith(":") ||
+            utf8Length(title) > 255 ||
+            bodyBytes > MAX_TEMPLATE_BODY_BYTES
+          ) {
+            dropped += 1;
+            continue;
+          }
+          if (templates.size >= MAX_TEMPLATES) {
+            break;
+          }
+          if (totalBytes + bodyBytes > MAX_TEMPLATE_TOTAL_BYTES) {
+            dropped += 1;
+            continue;
+          }
+          totalBytes += bodyBytes;
+          templates.set(title, {
+            title,
+            body,
+            updated: typeof entry.updated === "number" ? entry.updated : 0
+          });
+        }
+        if (dropped > 0) {
+          const noun = dropped === 1 ? "template" : "templates";
+          const verb = dropped === 1 ? "was" : "were";
+          showTemplateStorageWarning(
+            `${dropped} stored ${noun} could not be loaded and ${verb} skipped.`
+          );
+        }
+      }
+
+      function renderTemplateList() {
+        templateList.textContent = "";
+        if (templates.size === 0) {
+          templateEmpty.hidden = false;
+          return;
+        }
+        templateEmpty.hidden = true;
+        const entries = Array.from(templates.values()).sort((a, b) =>
+          a.title.localeCompare(b.title)
+        );
+        for (const entry of entries) {
+          const item = document.createElement("li");
+          item.className = "template-item";
+
+          const info = document.createElement("div");
+          info.className = "template-item-info";
+          const titleEl = document.createElement("span");
+          titleEl.className = "template-item-title";
+          titleEl.textContent = entry.title;
+          const meta = document.createElement("span");
+          meta.className = "template-item-meta";
+          meta.textContent = `${utf8Length(entry.body).toLocaleString()} bytes`;
+          info.appendChild(titleEl);
+          info.appendChild(meta);
+
+          const actions = document.createElement("div");
+          actions.className = "toolbar-group";
+          const edit = document.createElement("button");
+          edit.type = "button";
+          edit.textContent = "Edit";
+          edit.dataset.action = "edit";
+          edit.dataset.title = entry.title;
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.textContent = "Delete";
+          remove.dataset.action = "delete";
+          remove.dataset.title = entry.title;
+          actions.appendChild(edit);
+          actions.appendChild(remove);
+
+          item.appendChild(info);
+          item.appendChild(actions);
+          templateList.appendChild(item);
+        }
+      }
+
+      function updateTemplatesCount() {
+        const count = templates.size;
+        templatesCount.textContent = String(count);
+        templatesCount.hidden = count === 0;
+      }
+
+      function updateSaveButton() {
+        if (templateSaveResolving) {
+          templateSave.disabled = true;
+          templateSave.textContent = "Resolving...";
+          return;
+        }
+        const title = editingTitle || templatePreviewTitle;
+        if (!title) {
+          const canSave = !editingTitle && templateName.value.trim().length > 0;
+          templateSave.disabled = !canSave;
+          templateSave.textContent = templateResolveFailed ? "Retry resolve" : "Save template";
+          return;
+        }
+        templateSave.disabled = false;
+        if (editingTitle) {
+          templateSave.textContent = "Save changes";
+        } else if (templates.has(title)) {
+          templateSave.textContent = `Overwrite "${title}"`;
+        } else {
+          templateSave.textContent = "Save template";
+        }
+      }
+
+      function setTemplatePreview(title) {
+        templatePreviewTitle = title;
+        templateTitlePreview.textContent = title
+          ? `Canonical title: ${title}`
+          : "Enter a template name to see its canonical title.";
+        updateSaveButton();
+      }
+
+      function showTemplateError(message) {
+        templateError.textContent = message;
+        templateError.hidden = false;
+      }
+
+      function clearTemplateError() {
+        templateError.textContent = "";
+        templateError.hidden = true;
+      }
+
+      async function resolveTitle(name) {
+        const response = await fetch("/api/templates/resolve", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ names: [name] })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.error || response.statusText);
+        }
+        const result = data.resolved && data.resolved[0];
+        if (!result) {
+          throw new Error("Could not resolve template name.");
+        }
+        if (!result.title) {
+          throw new Error(result.error || "Invalid template name.");
+        }
+        return result.title;
+      }
+
+      async function refreshNamePreview() {
+        clearTimeout(templateNameTimer);
+        if (editingTitle) {
+          setTemplatePreview(editingTitle);
+          return;
+        }
+        const name = templateName.value;
+        const seq = ++templateResolveSeq;
+        if (!name.trim()) {
+          templateResolveFailed = false;
+          setTemplatePreview(null);
+          clearTemplateError();
+          return;
+        }
+        try {
+          const title = await resolveTitle(name);
+          if (seq !== templateResolveSeq || editingTitle || templateName.value !== name) {
+            return;
+          }
+          templateResolveFailed = false;
+          clearTemplateError();
+          setTemplatePreview(title);
+        } catch (err) {
+          if (seq !== templateResolveSeq || editingTitle || templateName.value !== name) {
+            return;
+          }
+          templateResolveFailed = true;
+          setTemplatePreview(null);
+          showTemplateError(`Could not resolve template name: ${err.message}`);
+        }
+      }
+
+      function resetTemplateForm() {
+        editingTitle = null;
+        templateName.readOnly = false;
+        templateName.value = "";
+        templateBody.value = "";
+        templateCancelEdit.hidden = true;
+        templateResolveSeq += 1;
+        templateResolveFailed = false;
+        clearTemplateError();
+        setTemplatePreview(null);
+      }
+
+      function startEditingTemplate(title) {
+        const entry = templates.get(title);
+        if (!entry) {
+          return;
+        }
+        editingTitle = title;
+        templateName.value = title;
+        templateName.readOnly = true;
+        templateBody.value = entry.body;
+        templateCancelEdit.hidden = false;
+        templateResolveSeq += 1;
+        clearTemplateError();
+        setTemplatePreview(title);
+        templateBody.focus();
+      }
+
+      function cancelEditingTemplate() {
+        resetTemplateForm();
+        templateName.focus();
+      }
+
+      function deleteTemplate(title) {
+        if (!templates.delete(title)) {
+          return;
+        }
+        if (editingTitle === title) {
+          resetTemplateForm();
+        }
+        persistTemplates();
+        renderTemplateList();
+        updateTemplatesCount();
+        if (templatesDialog.open) {
+          templateName.focus();
+        }
+        runConvert();
+      }
+
+      async function saveTemplate() {
+        clearTemplateError();
+        let title = editingTitle;
+        if (!title) {
+          const name = templateName.value;
+          if (!name.trim()) {
+            templateResolveFailed = false;
+            setTemplatePreview(null);
+            showTemplateError("Enter a valid template name.");
+            return;
+          }
+          const previousSaveLabel = templateSave.textContent;
+          templateSaveResolving = true;
+          updateSaveButton();
+          try {
+            title = await resolveTitle(name);
+          } catch (err) {
+            templateSaveResolving = false;
+            if (templateName.value !== name) {
+              templateResolveFailed = false;
+              setTemplatePreview(null);
+              refreshNamePreview();
+              return;
+            }
+            templateResolveFailed = true;
+            setTemplatePreview(null);
+            showTemplateError(`Could not resolve template name: ${err.message}`);
+            updateSaveButton();
+            return;
+          }
+          templateSaveResolving = false;
+          if (templateName.value !== name) {
+            templateResolveFailed = false;
+            setTemplatePreview(null);
+            clearTemplateError();
+            refreshNamePreview();
+            return;
+          }
+          templateResolveFailed = false;
+          const confirmedOverwrite = previousSaveLabel === `Overwrite "${title}"`;
+          setTemplatePreview(title);
+          if (templates.has(title) && !confirmedOverwrite) {
+            showTemplateError(
+              `A template named "${title}" already exists. Click Overwrite to replace it.`
+            );
+            return;
+          }
+        }
+        const body = templateBody.value;
+        const bodyBytes = utf8Length(body);
+        if (utf8Length(title) > 255) {
+          showTemplateError("Canonical title is too long (maximum 255 bytes).");
+          updateSaveButton();
+          return;
+        }
+        if (bodyBytes > MAX_TEMPLATE_BODY_BYTES) {
+          showTemplateError("Template body is too large (maximum 256 KiB).");
+          updateSaveButton();
+          return;
+        }
+        let totalBytes = 0;
+        for (const [key, entry] of templates) {
+          if (key === title) {
+            continue;
+          }
+          totalBytes += utf8Length(entry.body);
+        }
+        if (totalBytes + bodyBytes > MAX_TEMPLATE_TOTAL_BYTES) {
+          showTemplateError("Total template body size would exceed 2 MiB.");
+          updateSaveButton();
+          return;
+        }
+        if (templates.size >= MAX_TEMPLATES && !templates.has(title)) {
+          showTemplateError("At most 128 templates can be stored.");
+          updateSaveButton();
+          return;
+        }
+        templates.set(title, { title, body, updated: Date.now() });
+        persistTemplates();
+        resetTemplateForm();
+        renderTemplateList();
+        updateTemplatesCount();
+        if (templatesDialog.open) {
+          templateName.focus();
+        }
+        runConvert();
+      }
+
+      function openTemplatesDialog() {
+        resetTemplateForm();
+        renderTemplateList();
+        updateTemplatesCount();
+        if (typeof templatesDialog.showModal === "function") {
+          try {
+            templatesDialog.showModal();
+          } catch {
+            templatesDialog.setAttribute("open", "");
+          }
+        } else {
+          templatesDialog.setAttribute("open", "");
+        }
+        templateName.focus();
+      }
+
+      function closeTemplatesDialog() {
+        resetTemplateForm();
+        if (templatesDialog.open && typeof templatesDialog.close === "function") {
+          templatesDialog.close();
+        } else {
+          templatesDialog.removeAttribute("open");
+        }
+        templatesBtn.focus();
+      }
+
+      function dialogFocusables() {
+        return Array.from(
+          templatesDialog.querySelectorAll(
+            'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((element) => element.getClientRects().length > 0);
       }
 
       function setActiveTab(tab) {
@@ -733,6 +1404,91 @@ This is '''bold''', ''italic'', and a [[Wiki Link|wiki link]].
       tabRaw.addEventListener("click", () => setActiveTab("raw"));
       tabPreview.addEventListener("click", () => setActiveTab("preview"));
 
+      templatesBtn.addEventListener("click", openTemplatesDialog);
+      templatesClose.addEventListener("click", closeTemplatesDialog);
+      templateCancel.addEventListener("click", closeTemplatesDialog);
+      templateCancelEdit.addEventListener("click", cancelEditingTemplate);
+      templateSave.addEventListener("click", saveTemplate);
+
+      templateName.addEventListener("input", () => {
+        templateResolveSeq += 1;
+        if (templateResolveFailed) {
+          templateResolveFailed = false;
+          clearTemplateError();
+        }
+        updateSaveButton();
+        clearTimeout(templateNameTimer);
+        templateNameTimer = setTimeout(refreshNamePreview, 200);
+      });
+
+      templateList.addEventListener("click", (event) => {
+        const button = event.target.closest("button[data-title]");
+        if (!button) {
+          return;
+        }
+        const title = button.dataset.title;
+        if (button.dataset.action === "edit") {
+          startEditingTemplate(title);
+        } else if (button.dataset.action === "delete") {
+          deleteTemplate(title);
+        }
+      });
+
+      templatesDialog.addEventListener("cancel", (event) => {
+        event.preventDefault();
+        closeTemplatesDialog();
+      });
+
+      templatesDialog.addEventListener("keydown", (event) => {
+        if (!templatesDialog.open) {
+          return;
+        }
+        if (event.key === "Escape") {
+          event.preventDefault();
+          closeTemplatesDialog();
+          return;
+        }
+        if (event.key !== "Tab") {
+          return;
+        }
+        const focusables = dialogFocusables();
+        if (focusables.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        const inside = templatesDialog.contains(active) && active !== templatesDialog;
+        if (event.shiftKey) {
+          if (active === first || !inside) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !inside) {
+          event.preventDefault();
+          first.focus();
+        }
+      });
+
+      templatesDialog.addEventListener("click", (event) => {
+        if (event.target !== templatesDialog) {
+          return;
+        }
+        const rect = templatesDialog.getBoundingClientRect();
+        const outside =
+          event.clientX < rect.left ||
+          event.clientX > rect.right ||
+          event.clientY < rect.top ||
+          event.clientY > rect.bottom;
+        if (outside) {
+          closeTemplatesDialog();
+        }
+      });
+
+      loadTemplates();
+      renderTemplateList();
+      updateTemplatesCount();
       syncTargetOptions();
       updateInputStats();
       runConvert();
