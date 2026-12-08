@@ -1082,3 +1082,47 @@ fn inclusion(input: &str) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::canonical_template_target;
+
+    fn fixture() -> serde_json::Value {
+        serde_json::from_str(include_str!(
+            "../tests/fixtures/template-title-vectors.json"
+        ))
+        .expect("parse template title vectors")
+    }
+
+    #[test]
+    fn canonical_template_target_matches_shared_vectors() {
+        let fixture = fixture();
+        for vector in fixture["target"].as_array().expect("target vectors") {
+            let input = vector["input"].as_str().expect("target input");
+            assert_eq!(
+                canonical_template_target(input).as_deref(),
+                Some(vector["title"].as_str().expect("target title")),
+                "input {input:?}"
+            );
+        }
+        for vector in fixture["lookup"].as_array().expect("lookup vectors") {
+            let input = vector["input"].as_str().expect("lookup input");
+            let actual = canonical_template_target(input)
+                .map(|title| title.split('#').next().unwrap_or("").to_owned());
+            assert_eq!(
+                actual.as_deref(),
+                Some(vector["title"].as_str().expect("lookup title")),
+                "input {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn canonical_template_target_rejects_invalid_shared_vectors() {
+        let fixture = fixture();
+        for input in fixture["invalid"].as_array().expect("invalid vectors") {
+            let input = input.as_str().expect("invalid input");
+            assert_eq!(canonical_template_target(input), None, "input {input:?}");
+        }
+    }
+}
